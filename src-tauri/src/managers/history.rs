@@ -645,8 +645,8 @@ impl HistoryManager {
         let mut stmt = conn.prepare(&format!(
             "SELECT {ENTRY_COLUMNS}
              FROM transcription_history
-             WHERE transcription_text != '' AND source_name IS NULL
-             ORDER BY timestamp DESC
+             WHERE trim(transcription_text, char(9) || char(10) || char(13) || ' ') != '' AND source_name IS NULL
+             ORDER BY id DESC
              LIMIT 1"
         ))?;
 
@@ -915,6 +915,19 @@ mod tests {
 
         assert_eq!(entry.timestamp, 100);
         assert_eq!(entry.transcription_text, "completed");
+    }
+
+    #[test]
+    fn latest_completed_entry_matches_history_order() {
+        let conn = setup_conn();
+        insert_entry(&conn, 200, "first", None);
+        insert_entry(&conn, 200, "second", None);
+        insert_entry(&conn, 199, "third", None);
+        insert_entry(&conn, 201, " \t\n", None);
+        let entry = HistoryManager::get_latest_completed_entry_with_conn(&conn)
+            .unwrap()
+            .unwrap();
+        assert_eq!(entry.transcription_text, "third");
     }
 
     #[test]

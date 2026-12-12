@@ -35,7 +35,6 @@ use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIcon;
 use tauri::{AppHandle, Manager, Theme};
-use tauri_plugin_clipboard_manager::ClipboardExt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayIconState {
@@ -792,6 +791,7 @@ fn last_transcript_text(entry: &HistoryEntry) -> &str {
     entry
         .post_processed_text
         .as_deref()
+        .filter(|text| !text.trim().is_empty())
         .unwrap_or(&entry.transcription_text)
 }
 
@@ -852,12 +852,15 @@ pub fn copy_last_transcript(app: &AppHandle) {
         return;
     }
 
-    if let Err(err) = app.clipboard().write_text(text) {
-        error!("Failed to copy last transcript to clipboard: {}", err);
-        return;
-    }
-
-    info!("Copied last transcript to clipboard via tray.");
+    let app = app.clone();
+    let text = text.to_owned();
+    std::thread::spawn(move || {
+        if let Err(err) = crate::clipboard::copy_explicit(&app, &text) {
+            error!("Failed to copy last transcript to clipboard: {}", err);
+            return;
+        }
+        info!("Copied last transcript to clipboard via tray.");
+    });
 }
 
 #[cfg(test)]
@@ -997,6 +1000,14 @@ mod tests {
     fn uses_post_processed_text_when_available() {
         let entry = build_entry("raw", Some("processed"));
         assert_eq!(last_transcript_text(&entry), "processed");
+    }
+
+    #[test]
+    fn falls_back_when_post_processing_is_blank() {
+        for blank in ["", "  \n\t"] {
+            let entry = build_entry("raw", Some(blank));
+            assert_eq!(last_transcript_text(&entry), "raw");
+        }
     }
 
     #[test]

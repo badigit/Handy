@@ -63,6 +63,11 @@ fn write_text_to_clipboard(app_handle: &AppHandle, text: &str) -> Result<(), Str
         .map_err(|e| format!("Failed to write to clipboard: {}", e))
 }
 
+pub fn copy_explicit(app_handle: &AppHandle, text: &str) -> Result<(), String> {
+    let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    write_text_to_clipboard(app_handle, text)
+}
+
 fn write_transient_text_to_clipboard(app_handle: &AppHandle, text: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     return windows_clipboard::write_excluded_text(text);
