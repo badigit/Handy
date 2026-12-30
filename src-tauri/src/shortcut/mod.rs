@@ -993,9 +993,15 @@ pub fn save_cloud_transcribe_providers_setting(
 
 #[tauri::command]
 #[specta::specta]
-pub fn test_cloud_transcribe_provider(provider: CloudTranscribeProvider) -> Result<String, String> {
+pub fn test_cloud_transcribe_provider(
+    app: AppHandle,
+    provider: CloudTranscribeProvider,
+) -> Result<String, String> {
     let st = std::time::Instant::now();
-    match crate::managers::transcription::TranscriptionManager::test_cloud_provider(&provider) {
+    let settings = settings::get_settings(&app);
+    match crate::managers::transcription::TranscriptionManager::test_cloud_provider(
+        &provider, &settings,
+    ) {
         Ok(_) => {
             let elapsed = st.elapsed();
             Ok(format!("Connected in {:.2}s!", elapsed.as_secs_f64()))

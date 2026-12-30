@@ -152,3 +152,36 @@ fn cloud_race_with_no_enabled_providers_fails_without_a_request() {
     }
     assert!(TranscriptionManager::transcribe_cloud(&settings, &[0.0; 160]).is_err());
 }
+
+#[test]
+fn a_recording_the_live_provider_missed_goes_to_another_provider() {
+    let (url, worker) = serve(vec![(200, "application/json", r#"{"text":"saved"}"#)]);
+    let mut settings = crate::settings::get_default_settings();
+    settings.cloud_transcribe_enabled = true;
+    settings.selected_language = "en".into();
+    settings.cloud_transcribe_selected_provider_id = "gemini".into();
+    let mut live = provider("ws://127.0.0.1:9".into());
+    live.id = "gemini".into();
+    live.label = "Gemini".into();
+    settings.cloud_transcribe_providers = vec![live, provider(url)];
+    assert!(settings.live_cloud_provider().is_some());
+
+    let (text, engine) = TranscriptionManager::transcribe_cloud(&settings, &[0.0; 160]).unwrap();
+
+    assert_eq!(text, "saved");
+    assert!(engine.ends_with(", instead of Gemini)"));
+    worker.join().unwrap();
+}
+
+#[test]
+fn parallel_mode_neither_streams_nor_races_the_live_provider() {
+    let mut settings = crate::settings::get_default_settings();
+    settings.cloud_transcribe_enabled = true;
+    settings.cloud_transcribe_selected_provider_id = "gemini".into();
+    settings.cloud_transcribe_parallel = true;
+    let mut live = provider("ws://127.0.0.1:9".into());
+    live.id = "gemini".into();
+    settings.cloud_transcribe_providers = vec![live];
+    assert!(settings.live_cloud_provider().is_none());
+    assert!(TranscriptionManager::transcribe_cloud(&settings, &[0.0; 160]).is_err());
+}

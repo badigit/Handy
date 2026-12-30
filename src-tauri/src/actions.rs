@@ -575,11 +575,14 @@ impl ShortcutAction for TranscribeAction {
         // Use the app-facing model capability as the single pre-recording source
         // for live streaming decisions. Unknown support is represented as false
         // until the model registry is updated by discovery or runtime load.
-        let model_supports_streaming = !settings.cloud_transcribe_enabled
-            && selected_model_info
+        let model_supports_streaming = if settings.cloud_transcribe_enabled {
+            settings.live_cloud_provider().is_some()
+        } else {
+            selected_model_info
                 .as_ref()
                 .map(|m| m.supports_streaming)
-                .unwrap_or(false);
+                .unwrap_or(false)
+        };
         let vad_policy = if !settings.vad_enabled {
             VadPolicy::Disabled
         } else if model_supports_streaming {

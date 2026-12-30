@@ -1,6 +1,7 @@
 {
   "cloudTranscription": {
-    "title": "Cloud Transcription (OpenAI / Bitrix / Groq)",
+    "liveHint": "Audio is sent while you speak. If the connection fails, the recording goes to another provider with a key (OpenAI first). Names and terms from Custom words are passed as hints. Not used with parallel requests.",
+    "title": "Cloud Transcription (OpenAI / Bitrix / Groq / Gemini)",
     "enabled": "Enable Cloud Transcription",
     "parallel": "Parallel Race Mode (Hedged Requests)",
     "active": "Active Cloud Provider",

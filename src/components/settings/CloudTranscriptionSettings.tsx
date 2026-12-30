@@ -43,6 +43,12 @@ const DEFAULT_PRESETS: Record<
     base_url: "https://api.openai.com/v1",
     model: "whisper-1",
   },
+  gemini: {
+    label: "Gemini",
+    base_url:
+      "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+    model: "gemini-transcribe-live-1",
+  },
 };
 
 export const CloudTranscriptionSettings: React.FC<
@@ -80,6 +86,14 @@ export const CloudTranscriptionSettings: React.FC<
       base_url: DEFAULT_PRESETS.openai.base_url,
       api_key: "",
       model: DEFAULT_PRESETS.openai.model,
+      enabled: false,
+    },
+    {
+      id: "gemini",
+      label: DEFAULT_PRESETS.gemini.label,
+      base_url: DEFAULT_PRESETS.gemini.base_url,
+      api_key: "",
+      model: DEFAULT_PRESETS.gemini.model,
       enabled: false,
     },
   ];
@@ -252,8 +266,13 @@ export const CloudTranscriptionSettings: React.FC<
             </div>
 
             {providers.map((p) => {
+              // Gemini takes audio only while it is being recorded, so it
+              // can't join a parallel race.
+              const isLive = p.id === "gemini";
               const isActiveSingle = !isParallel && selectedProviderId === p.id;
-              const isParticipant = isParallel ? p.enabled : isActiveSingle;
+              const isParticipant = isParallel
+                ? p.enabled && !isLive
+                : isActiveSingle;
               const status = testStatus[p.id];
 
               return (
@@ -277,7 +296,7 @@ export const CloudTranscriptionSettings: React.FC<
                         variant="compact"
                         className="font-medium text-sm max-w-[240px]"
                       />
-                      {isParallel ? (
+                      {isParallel && isLive ? null : isParallel ? (
                         <label className="flex items-center gap-1.5 text-xs text-neutral-300 cursor-pointer ml-3 select-none">
                           <input
                             type="checkbox"
@@ -329,6 +348,12 @@ export const CloudTranscriptionSettings: React.FC<
                     </div>
                   </div>
 
+                  {isLive && (
+                    <p className="text-xs text-neutral-400 mb-3">
+                      {t("cloudTranscription.liveHint")}
+                    </p>
+                  )}
+
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
                     <div>
                       <label className="block text-[11px] font-medium text-neutral-400 mb-1">
@@ -375,7 +400,9 @@ export const CloudTranscriptionSettings: React.FC<
                         onChange={(e) =>
                           updateProviderField(p.id, "api_key", e.target.value)
                         }
-                        placeholder="sk-... or vibe_api_..."
+                        placeholder={
+                          isLive ? "AIza..." : "sk-... or vibe_api_..."
+                        }
                         variant="compact"
                         className="w-full text-xs font-mono"
                       />

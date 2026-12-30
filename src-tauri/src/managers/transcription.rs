@@ -39,6 +39,7 @@ use transcribe_cpp::{Backend, RunOptions, Task, Transcript};
 mod chunked;
 #[cfg(test)]
 mod cloud_tests;
+mod gemini_live;
 mod job;
 mod live;
 pub mod policy;
@@ -120,7 +121,14 @@ enum StreamCmd {
     Cancel,
 }
 
-type StreamFinalizeReply = Result<Option<RunOutcome>, EngineError>;
+type StreamFinalizeReply = Result<Option<LiveOutcome>, EngineError>;
+
+/// What a recording's live decode produced: the loaded model's run, or the
+/// text a cloud service returned.
+enum LiveOutcome {
+    Local(RunOutcome),
+    Cloud { text: String, engine: String },
+}
 
 /// Routes real-time audio frames to the active streaming worker. Shared between
 /// the [`TranscriptionManager`] (opens/closes the route) and the audio recorder's
@@ -856,6 +864,13 @@ impl TranscriptionManager {
             stream_active: Arc::clone(&self.stream_active),
         };
 
+        let settings = get_settings(&self.app_handle);
+        if let Some(provider) = settings.live_cloud_provider() {
+            let config = gemini_live::Config::new(provider, &settings);
+            self.run_cloud_stream(rx, cancelled, config);
+            return;
+        }
+
         // Wait for any in-progress model load to finish (start_stream races the
         // background load kicked off when recording starts).
         {
@@ -913,7 +928,8 @@ impl TranscriptionManager {
                     session.feed(pcm);
                 }
                 StreamCmd::Finalize { reply, samples } => {
-                    let _ = reply.send(session.finish(samples));
+                    let outcome = session.finish(samples);
+                    let _ = reply.send(outcome.map(|o| o.map(LiveOutcome::Local)));
                     return;
                 }
                 // Dropping the session resets the worker's stream.
@@ -925,6 +941,66 @@ impl TranscriptionManager {
         // worker's flags.
     }
 
+    /// The stream worker for a cloud service that takes audio as it is
+    /// recorded. Any failure reports no result, so the recording is then sent
+    /// whole to another provider.
+    fn run_cloud_stream(
+        &self,
+        rx: mpsc::Receiver<StreamCmd>,
+        cancelled: Arc<AtomicBool>,
+        config: gemini_live::Config,
+    ) {
+        let label = config.label().to_string();
+        let app_handle = self.app_handle.clone();
+        let mut session = gemini_live::Session::start(config, move |committed, tentative| {
+            emit_stream_text(&app_handle, committed, tentative);
+        });
+        self.stream_active.store(true, Ordering::Release);
+        info!("Live cloud transcription started with '{}'", label);
+
+        while let Ok(cmd) = rx.recv() {
+            match cmd {
+                StreamCmd::Feed(pcm) => {
+                    if !cancelled.load(Ordering::Acquire) {
+                        session.feed(pcm);
+                    }
+                }
+                StreamCmd::Finalize { reply, samples } => {
+                    if session.samples() != samples {
+                        warn!(
+                            "'{}' got {} of the recording's {} samples; sending it whole",
+                            label,
+                            session.samples(),
+                            samples
+                        );
+                        let _ = reply.send(Ok(None));
+                        return;
+                    }
+                    let started = Instant::now();
+                    let epoch = self.cloud_cancel_epoch.load(Ordering::Acquire);
+                    let finished =
+                        session.finish(|| epoch != self.cloud_cancel_epoch.load(Ordering::Acquire));
+                    let _ = reply.send(match finished {
+                        gemini_live::Finished::Text(text) => {
+                            let engine =
+                                format!("{} live ({:.2}s)", label, started.elapsed().as_secs_f64());
+                            info!("Live cloud transcription finished: {}", engine);
+                            Ok(Some(LiveOutcome::Cloud { text, engine }))
+                        }
+                        gemini_live::Finished::Failed(e) => {
+                            warn!("Live cloud transcription '{}' failed: {:#}", label, e);
+                            Ok(None)
+                        }
+                        gemini_live::Finished::Cancelled => Err(EngineError::Cancelled),
+                    });
+                    return;
+                }
+                // Dropping the session closes the connection.
+                StreamCmd::Cancel => return,
+            }
+        }
+    }
+
     /// Flush the live decode (a stream, or chunks decoded while recording)
     /// and return what it produced. `recorded_samples` is the length of the
     /// whole recording: a chunked decode that saw less reports no result.
@@ -934,7 +1010,7 @@ impl TranscriptionManager {
     /// cancelled. There is no timeout here: waiting behind a model load is a
     /// queue position, not a failure (#1841), and the engine bounds the
     /// finalize itself by the audio it still has to decode.
-    fn finalize_live(&self, recorded_samples: usize) -> Result<Option<RunOutcome>> {
+    fn finalize_live(&self, recorded_samples: usize) -> Result<Option<LiveOutcome>> {
         let Some(route) = self.router.take() else {
             return Ok(None);
         };
@@ -1007,7 +1083,14 @@ impl TranscriptionManager {
         Ok(cursor.into_inner())
     }
 
-    pub fn test_cloud_provider(provider: &CloudTranscribeProvider) -> Result<String> {
+    pub fn test_cloud_provider(
+        provider: &CloudTranscribeProvider,
+        settings: &AppSettings,
+    ) -> Result<String> {
+        if provider.is_live() {
+            gemini_live::check(gemini_live::Config::new(provider, settings))?;
+            return Ok(String::new());
+        }
         let samples = vec![0.0f32; 8000];
         let wav_bytes = Self::samples_to_wav_bytes(&samples)?;
         Self::transcribe_single_provider(provider, None, &wav_bytes, 15, 1)
@@ -1187,9 +1270,7 @@ impl TranscriptionManager {
             let active_candidates: Vec<CloudTranscribeProvider> = settings
                 .cloud_transcribe_providers
                 .iter()
-                .filter(|p| {
-                    p.enabled && !p.base_url.trim().is_empty() && !p.api_key.trim().is_empty()
-                })
+                .filter(|p| p.enabled && p.takes_recordings())
                 .cloned()
                 .collect();
 
@@ -1308,10 +1389,30 @@ impl TranscriptionManager {
                 enabled: true,
             });
 
+        // A live provider that reaches here has no transcript of this
+        // recording, so another configured provider takes it whole.
+        let (provider, note) = if provider.is_live() {
+            let fallback = settings.recording_provider().cloned().ok_or_else(|| {
+                anyhow::anyhow!(
+                    "'{}' gave no transcript and no other provider has a key",
+                    provider.label
+                )
+            })?;
+            let note = format!(", instead of {}", provider.label);
+            (fallback, note)
+        } else {
+            (provider, String::new())
+        };
+
         let st = Instant::now();
         let text =
             Self::transcribe_single_provider(&provider, language.as_deref(), &wav_bytes, 25, 3)?;
-        let engine = format!("{} ({:.2}s)", provider.label, st.elapsed().as_secs_f64());
+        let engine = format!(
+            "{} ({:.2}s{})",
+            provider.label,
+            st.elapsed().as_secs_f64(),
+            note
+        );
         Ok((text, engine))
     }
 
@@ -1333,7 +1434,7 @@ impl TranscriptionManager {
         &self,
         started: Instant,
         audio: Vec<f32>,
-        live: Option<RunOutcome>,
+        live: Option<LiveOutcome>,
     ) -> Result<Transcription> {
         #[cfg(debug_assertions)]
         if std::env::var("HANDY_FORCE_TRANSCRIPTION_FAILURE").is_ok() {
@@ -1355,6 +1456,13 @@ impl TranscriptionManager {
         }
 
         let settings = get_settings(&self.app_handle);
+        let live = match live {
+            Some(LiveOutcome::Cloud { text, engine }) => {
+                return Ok(cloud_transcription(text, engine, &settings));
+            }
+            Some(LiveOutcome::Local(outcome)) => Some(outcome),
+            None => None,
+        };
         let mut is_fallback = false;
         if settings.cloud_transcribe_enabled {
             let epoch = self.cloud_cancel_epoch.load(Ordering::Acquire);
@@ -1364,27 +1472,7 @@ impl TranscriptionManager {
             }
             match cloud_result {
                 Ok((text, engine)) => {
-                    let evidence = if settings.selected_language == "auto" {
-                        OutputLanguageEvidence::Unknown
-                    } else {
-                        OutputLanguageEvidence::UserSelected(settings.selected_language.clone())
-                    };
-                    return Ok(Transcription {
-                        text: post_process_transcription_text(
-                            text,
-                            &settings,
-                            false,
-                            &evidence,
-                            &[],
-                        ),
-                        language: (settings.selected_language != "auto"
-                            && !settings.selected_language.trim().is_empty())
-                        .then(|| LanguageDecision {
-                            language: Some(settings.selected_language.clone()),
-                            source: LanguageSource::Selected,
-                        }),
-                        engine,
-                    });
+                    return Ok(cloud_transcription(text, engine, &settings));
                 }
                 Err(error) => {
                     warn!(
@@ -2226,6 +2314,25 @@ fn cpp_translation_task(
 /// finalizes or cancels. Used when streaming can't actually run (model not
 /// loaded / not streaming-capable) so the finalize handshake still completes
 /// and the caller falls back to batch transcription.
+/// A cloud service's text as the finished transcription.
+fn cloud_transcription(text: String, engine: String, settings: &AppSettings) -> Transcription {
+    let evidence = if settings.selected_language == "auto" {
+        OutputLanguageEvidence::Unknown
+    } else {
+        OutputLanguageEvidence::UserSelected(settings.selected_language.clone())
+    };
+    Transcription {
+        text: post_process_transcription_text(text, settings, false, &evidence, &[]),
+        language: (settings.selected_language != "auto"
+            && !settings.selected_language.trim().is_empty())
+        .then(|| LanguageDecision {
+            language: Some(settings.selected_language.clone()),
+            source: LanguageSource::Selected,
+        }),
+        engine,
+    }
+}
+
 fn drain_until_finalize(rx: mpsc::Receiver<StreamCmd>) {
     while let Ok(cmd) = rx.recv() {
         match cmd {

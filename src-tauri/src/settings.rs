@@ -132,6 +132,47 @@ pub struct CloudTranscribeProvider {
     pub enabled: bool,
 }
 
+impl CloudTranscribeProvider {
+    /// Takes audio over a live connection while it is recorded, and can't be
+    /// sent a finished recording.
+    pub fn is_live(&self) -> bool {
+        self.id == "gemini"
+    }
+
+    /// Configured to be sent a finished recording.
+    pub fn takes_recordings(&self) -> bool {
+        !self.is_live() && !self.base_url.trim().is_empty() && !self.api_key.trim().is_empty()
+    }
+}
+
+impl AppSettings {
+    /// The provider to stream this recording to, when the one in use is live.
+    pub fn live_cloud_provider(&self) -> Option<&CloudTranscribeProvider> {
+        if !self.cloud_transcribe_enabled || self.cloud_transcribe_parallel {
+            return None;
+        }
+        self.cloud_transcribe_providers.iter().find(|p| {
+            p.id == self.cloud_transcribe_selected_provider_id
+                && p.is_live()
+                && !p.api_key.trim().is_empty()
+        })
+    }
+
+    /// Who takes a finished recording the live provider gave no text for:
+    /// OpenAI if it has a key, then an enabled provider, then any with one.
+    pub fn recording_provider(&self) -> Option<&CloudTranscribeProvider> {
+        let usable = || {
+            self.cloud_transcribe_providers
+                .iter()
+                .filter(|p| p.takes_recordings())
+        };
+        usable()
+            .find(|p| p.id == "openai")
+            .or_else(|| usable().find(|p| p.enabled))
+            .or_else(|| usable().next())
+    }
+}
+
 impl std::fmt::Debug for CloudTranscribeProvider {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CloudTranscribeProvider")
@@ -715,6 +756,14 @@ fn default_cloud_transcribe_providers() -> Vec<CloudTranscribeProvider> {
             model: "whisper-1".to_string(),
             enabled: false,
         },
+        CloudTranscribeProvider {
+            id: "gemini".to_string(),
+            label: "Gemini".to_string(),
+            base_url: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent".to_string(),
+            api_key: "".to_string(),
+            model: "gemini-transcribe-live-1".to_string(),
+            enabled: false,
+        },
     ]
 }
 
@@ -1069,6 +1118,8 @@ fn ensure_cloud_transcribe_defaults(settings: &mut AppSettings) -> bool {
             "bitrix"
         } else if base_url.contains("openai") {
             "openai"
+        } else if base_url.contains("generativelanguage") {
+            "gemini"
         } else {
             "bitrix"
         };
