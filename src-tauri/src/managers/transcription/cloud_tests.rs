@@ -138,7 +138,7 @@ fn cloud_race_uses_success_after_another_provider_fails() {
     settings.cloud_transcribe_providers = vec![provider(bad_url), good];
     let (text, engine) = TranscriptionManager::transcribe_cloud(&settings, &[0.0; 160]).unwrap();
     assert_eq!(text, "winner");
-    assert!(engine.starts_with("Winner ("));
+    assert_eq!(engine, "Winner");
     bad_worker.join().unwrap();
     good_worker.join().unwrap();
 }
@@ -169,7 +169,7 @@ fn a_recording_the_live_provider_missed_goes_to_another_provider() {
     let (text, engine) = TranscriptionManager::transcribe_cloud(&settings, &[0.0; 160]).unwrap();
 
     assert_eq!(text, "saved");
-    assert!(engine.ends_with(", instead of Gemini)"));
+    assert_eq!(engine, "Test, instead of Gemini");
     worker.join().unwrap();
 }
 

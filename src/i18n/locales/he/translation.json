@@ -721,6 +721,7 @@
       }
     },
     "history": {
+      "timing": "transcribed in {{wait}} s, audio {{length}}",
       "title": "היסטוריה",
       "openFolder": "פתח את תיקיית ההקלטות",
       "loading": "טוען היסטוריה...",

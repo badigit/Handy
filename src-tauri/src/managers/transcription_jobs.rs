@@ -12,13 +12,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
 use crate::actions::process_transcription_output;
 use crate::audio_toolkit::{decode_audio_file, read_wav_samples, save_wav_file};
-use crate::managers::history::{HistoryEntry, HistoryManager};
+use crate::managers::history::{HistoryEntry, HistoryManager, Timing};
 use crate::managers::transcription::{
     panic_payload_message, ChunkControl, Transcription, TranscriptionManager,
 };
@@ -315,6 +315,8 @@ impl TranscriptionJobManager {
             cancelled,
             percent: Cell::new(0),
         };
+        let sample_count = samples.len();
+        let started = Instant::now();
         let Some(Transcription {
             text,
             language,
@@ -323,6 +325,7 @@ impl TranscriptionJobManager {
         else {
             return Ok(JobEnd::Cancelled);
         };
+        let timing = Timing::new(started.elapsed(), sample_count);
         if text.is_empty() {
             return Err(anyhow!("Recording contains no speech"));
         }
@@ -347,6 +350,7 @@ impl TranscriptionJobManager {
             processed.post_process_prompt,
             language,
             Some(engine),
+            Some(timing),
         )?;
         Ok(JobEnd::Finished {
             post_process_failed,

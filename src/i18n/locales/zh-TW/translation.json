@@ -721,6 +721,7 @@
       }
     },
     "history": {
+      "timing": "transcribed in {{wait}} s, audio {{length}}",
       "title": "歷史紀錄",
       "openFolder": "開啟錄音資料夾",
       "loading": "載入歷史紀錄中...",

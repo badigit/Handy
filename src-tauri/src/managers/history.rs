@@ -39,11 +39,13 @@ static MIGRATIONS: &[M] = &[
 /// Nullable columns added outside [`MIGRATIONS`]; see
 /// [`HistoryManager::apply_migrations`].
 const ADDED_COLUMNS: &[&str] = &["source_name", "language", "language_source"];
+/// As [`ADDED_COLUMNS`], holding numbers.
+const ADDED_INTEGER_COLUMNS: &[&str] = &["transcribe_ms", "audio_ms"];
 
 /// Every column a [`HistoryEntry`] is read from.
 const ENTRY_COLUMNS: &str = "id, file_name, timestamp, saved, title, transcription_text, \
     post_processed_text, post_process_prompt, post_process_requested, source_name, language, \
-    language_source, transcription_engine";
+    language_source, transcription_engine, transcribe_ms, audio_ms";
 
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 pub struct PaginatedHistory {
@@ -83,6 +85,27 @@ pub struct HistoryEntry {
     pub language: Option<String>,
     /// How that language was chosen; `None` before it was recorded.
     pub language_source: Option<LanguageSource>,
+    /// How long the user waited for the text after the recording ended.
+    pub transcribe_ms: Option<i64>,
+    /// The length of the transcribed audio.
+    pub audio_ms: Option<i64>,
+}
+
+/// How long a transcription took and how much audio it covered.
+#[derive(Clone, Copy, Debug)]
+pub struct Timing {
+    pub transcribe_ms: i64,
+    pub audio_ms: i64,
+}
+
+impl Timing {
+    /// For 16 kHz mono audio of `samples` samples.
+    pub fn new(elapsed: std::time::Duration, samples: usize) -> Self {
+        Self {
+            transcribe_ms: elapsed.as_millis() as i64,
+            audio_ms: (samples / 16) as i64,
+        }
+    }
 }
 
 pub struct HistoryManager {
@@ -175,10 +198,15 @@ impl HistoryManager {
 
         // Not a migration: a higher user_version makes released builds refuse
         // the database, while an extra nullable column is invisible to them.
-        for column in ADDED_COLUMNS {
+        let added = ADDED_COLUMNS.iter().map(|column| (column, "TEXT")).chain(
+            ADDED_INTEGER_COLUMNS
+                .iter()
+                .map(|column| (column, "INTEGER")),
+        );
+        for (column, kind) in added {
             if !Self::has_column(conn, column)? {
                 conn.execute(
-                    &format!("ALTER TABLE transcription_history ADD COLUMN {column} TEXT"),
+                    &format!("ALTER TABLE transcription_history ADD COLUMN {column} {kind}"),
                     [],
                 )?;
                 info!("Added the {column} column to transcription history");
@@ -275,6 +303,8 @@ impl HistoryManager {
                 .get::<_, Option<String>>("language_source")?
                 .as_deref()
                 .and_then(LanguageSource::parse),
+            transcribe_ms: row.get("transcribe_ms")?,
+            audio_ms: row.get("audio_ms")?,
         })
     }
 
@@ -293,6 +323,7 @@ impl HistoryManager {
         post_process_prompt: Option<String>,
         language: Option<LanguageDecision>,
         transcription_engine: Option<String>,
+        timing: Option<Timing>,
     ) -> Result<HistoryEntry> {
         let (language, language_source) = split_language(language);
         let entry = self.insert_entry(HistoryEntry {
@@ -309,6 +340,8 @@ impl HistoryManager {
             transcription_engine,
             language,
             language_source,
+            transcribe_ms: timing.map(|t| t.transcribe_ms),
+            audio_ms: timing.map(|t| t.audio_ms),
         })?;
 
         self.cleanup_old_entries()?;
@@ -334,6 +367,8 @@ impl HistoryManager {
             transcription_engine: None,
             language: None,
             language_source: None,
+            transcribe_ms: None,
+            audio_ms: None,
         })
     }
 
@@ -354,8 +389,10 @@ impl HistoryManager {
                 post_process_requested,
                 source_name,
                 language,
-                language_source, transcription_engine
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                language_source, transcription_engine,
+                transcribe_ms,
+                audio_ms
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 &entry.file_name,
                 entry.timestamp,
@@ -369,6 +406,8 @@ impl HistoryManager {
                 &entry.language,
                 entry.language_source.map(LanguageSource::as_str),
                 &entry.transcription_engine,
+                entry.transcribe_ms,
+                entry.audio_ms,
             ],
         )?;
         entry.id = conn.last_insert_rowid();
@@ -396,6 +435,7 @@ impl HistoryManager {
         post_process_prompt: Option<String>,
         language: Option<LanguageDecision>,
         transcription_engine: Option<String>,
+        timing: Option<Timing>,
     ) -> Result<HistoryEntry> {
         let (language, language_source) = split_language(language);
         let conn = self.get_connection()?;
@@ -406,8 +446,10 @@ impl HistoryManager {
                  post_process_prompt = ?3,
                  language = ?4,
                  language_source = ?5,
-                 transcription_engine = ?6
-             WHERE id = ?7",
+                 transcription_engine = ?6,
+                 transcribe_ms = ?7,
+                 audio_ms = ?8
+             WHERE id = ?9",
             params![
                 transcription_text,
                 post_processed_text,
@@ -415,6 +457,8 @@ impl HistoryManager {
                 language,
                 language_source.map(LanguageSource::as_str),
                 transcription_engine,
+                timing.map(|t| t.transcribe_ms),
+                timing.map(|t| t.audio_ms),
                 id
             ],
         )?;
@@ -787,7 +831,9 @@ mod tests {
                 source_name TEXT,
                 language TEXT,
                 language_source TEXT,
-                transcription_engine TEXT
+                transcription_engine TEXT,
+                transcribe_ms INTEGER,
+                audio_ms INTEGER
             );",
         )
         .expect("create transcription_history table");
@@ -828,10 +874,29 @@ mod tests {
     }
 
     #[test]
+    fn timing_is_read_back_as_numbers() {
+        let mut conn = Connection::open_in_memory().expect("open in-memory db");
+        HistoryManager::apply_migrations(&mut conn).expect("migrate");
+        insert_entry(&conn, 100, "timed", None);
+        let timing = Timing::new(std::time::Duration::from_millis(18_170), 1_500_800);
+        conn.execute(
+            "UPDATE transcription_history SET transcribe_ms = ?1, audio_ms = ?2",
+            params![timing.transcribe_ms, timing.audio_ms],
+        )
+        .expect("store timing");
+
+        let entry = HistoryManager::get_latest_entry_with_conn(&conn)
+            .expect("fetch latest entry")
+            .expect("entry exists");
+        assert_eq!(entry.transcribe_ms, Some(18_170));
+        assert_eq!(entry.audio_ms, Some(93_800));
+    }
+
+    #[test]
     fn migrating_adds_columns_without_raising_the_version() {
         let mut conn = Connection::open_in_memory().expect("open in-memory db");
         HistoryManager::apply_migrations(&mut conn).expect("migrate");
-        for column in ADDED_COLUMNS {
+        for column in ADDED_COLUMNS.iter().chain(ADDED_INTEGER_COLUMNS) {
             assert!(HistoryManager::has_column(&conn, column).expect("read table info"));
         }
         assert_eq!(user_version(&conn), MIGRATIONS.len() as i32);

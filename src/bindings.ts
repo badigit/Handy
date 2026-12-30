@@ -1309,7 +1309,15 @@ language: string | null;
 /**
  * How that language was chosen; `None` before it was recorded.
  */
-language_source: LanguageSource | null; transcription_engine: string | null }
+language_source: LanguageSource | null; transcription_engine: string | null; 
+/**
+ * How long the user waited for the text after the recording ended.
+ */
+transcribe_ms: number | null; 
+/**
+ * The length of the transcribed audio.
+ */
+audio_ms: number | null }
 export type HistoryUpdatePayload = { action: "added"; entry: HistoryEntry } | { action: "updated"; entry: HistoryEntry } | { action: "deleted"; id: number } | { action: "toggled"; id: number }
 /**
  * Result of changing keyboard implementation

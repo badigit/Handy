@@ -721,6 +721,7 @@
       }
     },
     "history": {
+      "timing": "transcribed in {{wait}} s, audio {{length}}",
       "title": "История",
       "openFolder": "Отваряне на папката с записи",
       "loading": "Зареждане на историята...",

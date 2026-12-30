@@ -3,7 +3,7 @@ use crate::apple_intelligence;
 use crate::audio_feedback::{play_feedback_sound, play_feedback_sound_blocking, SoundType};
 use crate::audio_toolkit::VadPolicy;
 use crate::managers::audio::{recording_notice_code, AudioRecordingManager};
-use crate::managers::history::HistoryManager;
+use crate::managers::history::{HistoryManager, Timing};
 use crate::managers::model::ModelManager;
 use crate::managers::transcription::policy::{live_decode, LiveDecode, ModelTraits};
 use crate::managers::transcription::StreamWorkKind;
@@ -796,6 +796,7 @@ impl ShortcutAction for TranscribeAction {
                     // as an error, so it never starts a batch run.
                     let transcription_time = Instant::now();
                     let transcription_result = tm.transcribe_recording(samples);
+                    let timing = Timing::new(transcription_time.elapsed(), sample_count);
 
                     // Await WAV save and verify
                     let wav_saved = match wav_handle.await {
@@ -877,6 +878,7 @@ impl ShortcutAction for TranscribeAction {
                                     processed.post_process_prompt.clone(),
                                     language,
                                     Some(engine),
+                                    Some(timing),
                                 ) {
                                     error!("Failed to save history entry: {}", err);
                                 }
@@ -1029,6 +1031,7 @@ impl ShortcutAction for TranscribeAction {
                                     None,
                                     None,
                                     None,
+                                    Some(timing),
                                 ) {
                                     error!("Failed to save failed history entry: {}", save_err);
                                 }

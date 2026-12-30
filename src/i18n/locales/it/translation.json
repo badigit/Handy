@@ -721,6 +721,7 @@
       }
     },
     "history": {
+      "timing": "transcribed in {{wait}} s, audio {{length}}",
       "title": "Cronologia",
       "openFolder": "Apri la cartella delle registrazioni",
       "loading": "Caricamento cronologia...",

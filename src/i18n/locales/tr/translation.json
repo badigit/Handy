@@ -721,6 +721,7 @@
       }
     },
     "history": {
+      "timing": "transcribed in {{wait}} s, audio {{length}}",
       "title": "Geçmiş",
       "openFolder": "Kayıtlar Klasörünü Aç",
       "loading": "Geçmiş yükleniyor...",

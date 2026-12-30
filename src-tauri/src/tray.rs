@@ -965,6 +965,8 @@ mod tests {
 
     fn build_entry(transcription: &str, post_processed: Option<&str>) -> HistoryEntry {
         HistoryEntry {
+            transcribe_ms: None,
+            audio_ms: None,
             id: 1,
             file_name: "handy-1.wav".to_string(),
             timestamp: 0,

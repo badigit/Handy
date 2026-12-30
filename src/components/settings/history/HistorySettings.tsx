@@ -101,6 +101,12 @@ const FileReadRow: React.FC<{ read: FileRead }> = ({ read }) => {
   );
 };
 
+/** Audio length as minutes and seconds. */
+const formatLength = (ms: number) => {
+  const seconds = Math.round(ms / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+};
+
 interface HeaderButtonProps {
   onClick: () => void;
   label: string;
@@ -455,6 +461,17 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
 
   const formattedDate = formatDateTime(String(entry.timestamp), i18n.language);
 
+  const timing =
+    entry.transcribe_ms !== null && entry.audio_ms !== null
+      ? t("settings.history.timing", {
+          wait: (entry.transcribe_ms / 1000).toLocaleString(i18n.language, {
+            minimumFractionDigits: 1,
+            maximumFractionDigits: 1,
+          }),
+          length: formatLength(entry.audio_ms),
+        })
+      : null;
+
   let progressText = t("settings.history.transcribing");
   if (job?.state === "queued") {
     progressText = t("settings.history.waiting");
@@ -474,6 +491,7 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
               {entry.transcription_engine}
             </span>
           )}
+          {timing && <span className="text-xs text-ink-3">{timing}</span>}
           {entry.source_name && (
             <span
               className="flex items-center gap-1 min-w-0 text-sm text-ink-3"

@@ -988,9 +988,12 @@ impl TranscriptionManager {
                         session.finish(|| epoch != self.cloud_cancel_epoch.load(Ordering::Acquire));
                     let _ = reply.send(match finished {
                         gemini_live::Finished::Text(text) => {
-                            let engine =
-                                format!("{} live ({:.2}s)", label, started.elapsed().as_secs_f64());
-                            info!("Live cloud transcription finished: {}", engine);
+                            let engine = format!("{} live", label);
+                            info!(
+                                "{} finished in {:.2}s",
+                                engine,
+                                started.elapsed().as_secs_f64()
+                            );
                             Ok(Some(LiveOutcome::Cloud {
                                 text,
                                 engine,
@@ -1323,7 +1326,7 @@ impl TranscriptionManager {
                 while let Ok((label, res, elapsed)) = rx.recv() {
                     match res {
                         Ok(text) if !text.trim().is_empty() => {
-                            let engine_label = format!("{} ({:.2}s)", label, elapsed.as_secs_f64());
+                            let engine_label = label.clone();
                             info!(
                                 "🏆 Cloud provider '{}' won the transcription race in {:.2}s!",
                                 label,
@@ -1366,7 +1369,6 @@ impl TranscriptionManager {
                     "Only 1 enabled cloud provider configured; running in single mode ({})",
                     active_candidates[0].label
                 );
-                let st = Instant::now();
                 let text = Self::transcribe_single_provider(
                     &active_candidates[0],
                     language.as_deref(),
@@ -1374,11 +1376,7 @@ impl TranscriptionManager {
                     25,
                     3,
                 )?;
-                let engine = format!(
-                    "{} ({:.2}s)",
-                    active_candidates[0].label,
-                    st.elapsed().as_secs_f64()
-                );
+                let engine = active_candidates[0].label.clone();
                 return Ok((text, engine));
             }
             return Err(anyhow::anyhow!("No enabled cloud providers are configured"));
@@ -1414,15 +1412,9 @@ impl TranscriptionManager {
             (provider, String::new())
         };
 
-        let st = Instant::now();
         let text =
             Self::transcribe_single_provider(&provider, language.as_deref(), &wav_bytes, 25, 3)?;
-        let engine = format!(
-            "{} ({:.2}s{})",
-            provider.label,
-            st.elapsed().as_secs_f64(),
-            note
-        );
+        let engine = format!("{}{}", provider.label, note);
         Ok((text, engine))
     }
 
@@ -1546,9 +1538,9 @@ impl TranscriptionManager {
             .trim_end_matches(".gguf");
 
         let engine = if is_fallback {
-            format!("Local fallback: {} ({:.2}s)", model_label, elapsed_secs)
+            format!("Local fallback: {}", model_label)
         } else {
-            format!("Local: {} ({:.2}s)", model_label, elapsed_secs)
+            format!("Local: {}", model_label)
         };
 
         self.maybe_unload_immediately("transcription");
