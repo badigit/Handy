@@ -234,6 +234,16 @@ fn restore_mute(prev_muted: Option<bool>) {
 
 const WHISPER_SAMPLE_RATE: usize = 16000;
 
+/// The length a finished recording is handed on with: a very short one is
+/// padded with silence, which live decoders were not fed.
+pub(crate) fn padded_len(captured: usize) -> usize {
+    if captured > 0 && captured < WHISPER_SAMPLE_RATE {
+        WHISPER_SAMPLE_RATE * 5 / 4
+    } else {
+        captured
+    }
+}
+
 /* ──────────────────────────────────────────────────────────────── */
 
 #[derive(Clone, Debug)]
@@ -1300,16 +1310,9 @@ impl AudioRecordingManager {
                     return None;
                 }
 
-                // Pad if very short
-                let s_len = samples.len();
-                // debug!("Got {} samples", s_len);
-                if s_len < WHISPER_SAMPLE_RATE && s_len > 0 {
-                    let mut padded = samples;
-                    padded.resize(WHISPER_SAMPLE_RATE * 5 / 4, 0.0);
-                    Some(padded)
-                } else {
-                    Some(samples)
-                }
+                let mut samples = samples;
+                samples.resize(padded_len(samples.len()), 0.0);
+                Some(samples)
             }
             _ => None,
         }

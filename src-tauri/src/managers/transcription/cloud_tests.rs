@@ -185,3 +185,11 @@ fn parallel_mode_neither_streams_nor_races_the_live_provider() {
     assert!(settings.live_cloud_provider().is_none());
     assert!(TranscriptionManager::transcribe_cloud(&settings, &[0.0; 160]).is_err());
 }
+
+#[test]
+fn a_padded_short_recording_still_matches_what_was_streamed() {
+    use crate::managers::audio::padded_len;
+    assert_eq!(padded_len(0), 0);
+    assert_eq!(padded_len(8000), 20000);
+    assert_eq!(padded_len(16000), 16000);
+}

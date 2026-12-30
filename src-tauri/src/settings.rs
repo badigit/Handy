@@ -154,6 +154,8 @@ impl AppSettings {
         self.cloud_transcribe_providers.iter().find(|p| {
             p.id == self.cloud_transcribe_selected_provider_id
                 && p.is_live()
+                && !p.base_url.trim().is_empty()
+                && !p.model.trim().is_empty()
                 && !p.api_key.trim().is_empty()
         })
     }

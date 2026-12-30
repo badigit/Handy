@@ -47,7 +47,11 @@ impl Config {
         Self {
             url: provider.base_url.trim().to_string(),
             api_key: provider.api_key.trim().to_string(),
-            model: provider.model.trim().to_string(),
+            model: provider
+                .model
+                .trim()
+                .trim_start_matches("models/")
+                .to_string(),
             label: provider.label.clone(),
             language_codes: language_codes(&settings.selected_language),
             vocabulary: settings
@@ -61,6 +65,12 @@ impl Config {
 
     pub(super) fn label(&self) -> &str {
         &self.label
+    }
+
+    /// Whether the custom words go along as hints, so the finished text needs
+    /// no fuzzy correction towards them.
+    pub(super) fn words_prompted(&self) -> bool {
+        !self.vocabulary.is_empty()
     }
 
     fn setup_message(&self) -> Value {
@@ -120,7 +130,16 @@ pub(super) enum Finished {
 pub(super) struct Session {
     input: mpsc::UnboundedSender<Input>,
     result: std_mpsc::Receiver<Result<String>>,
+    task: tauri::async_runtime::JoinHandle<()>,
     samples: usize,
+}
+
+impl Drop for Session {
+    /// A cancelled or timed out session stops at once, rather than first
+    /// uploading the audio still queued.
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 impl Session {
@@ -129,12 +148,13 @@ impl Session {
     pub(super) fn start(config: Config, preview: impl Fn(&str, &str) + Send + 'static) -> Self {
         let (input, commands) = mpsc::unbounded_channel();
         let (reply, result) = std_mpsc::channel();
-        tauri::async_runtime::spawn(async move {
+        let task = tauri::async_runtime::spawn(async move {
             let _ = reply.send(run(config, commands, preview).await);
         });
         Self {
             input,
             result,
+            task,
             samples: 0,
         }
     }
@@ -237,7 +257,7 @@ async fn next_event(
             .await
             .ok_or_else(|| anyhow!("Gemini closed the connection"))?
             .map_err(|e| anyhow!("Connection lost: {}", config.redact(&e.to_string())))?;
-        let parsed = match &message {
+        let parsed: serde_json::Result<Value> = match &message {
             Message::Text(text) => serde_json::from_slice(text.as_bytes()),
             Message::Binary(bytes) => serde_json::from_slice(bytes),
             Message::Close(frame) => {
@@ -249,7 +269,14 @@ async fn next_event(
             }
             _ => continue,
         };
-        return parsed.context("Gemini sent a message that is not JSON");
+        let event = parsed.context("Gemini sent a message that is not JSON")?;
+        if let Some(error) = event.get("error") {
+            bail!(
+                "Gemini refused the request: {}",
+                config.redact(&error.to_string())
+            );
+        }
+        return Ok(event);
     }
 }
 
@@ -437,6 +464,40 @@ mod tests {
         let mut session = Session::start(config(url), |_, _| {});
         session.feed(vec![0.1; 512]);
         assert!(matches!(session.finish(|| false), Finished::Failed(_)));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn a_refused_setup_reports_the_reason() {
+        let (url, worker) = serve(|socket| {
+            receive(socket);
+            reply(socket, json!({"error": {"message": "model not found"}}));
+        });
+        let error = check(config(url)).unwrap_err();
+        assert!(error.to_string().contains("model not found"));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn dropping_a_session_closes_the_connection() {
+        let (accepted, ready) = std::sync::mpsc::channel();
+        let (url, worker) = serve(move |socket| {
+            accept_setup(socket);
+            assert!(receive(socket)["realtimeInput"]["activityStart"].is_object());
+            accepted.send(()).unwrap();
+            // The read timeout would fail this with `WouldBlock` otherwise.
+            match socket.read() {
+                Err(tokio_tungstenite::tungstenite::Error::Io(e)) => assert!(!matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                )),
+                Err(_) => {}
+                Ok(message) => panic!("unexpected message: {message:?}"),
+            }
+        });
+        let session = Session::start(config(url), |_, _| {});
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        drop(session);
         worker.join().unwrap();
     }
 

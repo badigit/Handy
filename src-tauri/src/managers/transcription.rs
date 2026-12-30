@@ -12,7 +12,7 @@ use crate::language_detection::speech::speech_head;
 use crate::language_detection::{
     IdentifyError, LanguageDecision, LanguageDetector, LanguageSource, Plan,
 };
-use crate::managers::audio::{create_smoothed_detector, AudioRecordingManager};
+use crate::managers::audio::{create_smoothed_detector, padded_len, AudioRecordingManager};
 use crate::managers::model::ModelManager;
 use crate::notices::{self, Notice, NoticeCode, NoticeSource};
 use crate::overlay;
@@ -127,7 +127,12 @@ type StreamFinalizeReply = Result<Option<LiveOutcome>, EngineError>;
 /// text a cloud service returned.
 enum LiveOutcome {
     Local(RunOutcome),
-    Cloud { text: String, engine: String },
+    Cloud {
+        text: String,
+        engine: String,
+        /// The service was given the custom words as hints.
+        words_prompted: bool,
+    },
 }
 
 /// Routes real-time audio frames to the active streaming worker. Shared between
@@ -951,6 +956,7 @@ impl TranscriptionManager {
         config: gemini_live::Config,
     ) {
         let label = config.label().to_string();
+        let words_prompted = config.words_prompted();
         let app_handle = self.app_handle.clone();
         let mut session = gemini_live::Session::start(config, move |committed, tentative| {
             emit_stream_text(&app_handle, committed, tentative);
@@ -966,7 +972,7 @@ impl TranscriptionManager {
                     }
                 }
                 StreamCmd::Finalize { reply, samples } => {
-                    if session.samples() != samples {
+                    if padded_len(session.samples()) != samples {
                         warn!(
                             "'{}' got {} of the recording's {} samples; sending it whole",
                             label,
@@ -985,7 +991,11 @@ impl TranscriptionManager {
                             let engine =
                                 format!("{} live ({:.2}s)", label, started.elapsed().as_secs_f64());
                             info!("Live cloud transcription finished: {}", engine);
-                            Ok(Some(LiveOutcome::Cloud { text, engine }))
+                            Ok(Some(LiveOutcome::Cloud {
+                                text,
+                                engine,
+                                words_prompted,
+                            }))
                         }
                         gemini_live::Finished::Failed(e) => {
                             warn!("Live cloud transcription '{}' failed: {:#}", label, e);
@@ -1457,8 +1467,12 @@ impl TranscriptionManager {
 
         let settings = get_settings(&self.app_handle);
         let live = match live {
-            Some(LiveOutcome::Cloud { text, engine }) => {
-                return Ok(cloud_transcription(text, engine, &settings));
+            Some(LiveOutcome::Cloud {
+                text,
+                engine,
+                words_prompted,
+            }) => {
+                return Ok(cloud_transcription(text, engine, words_prompted, &settings));
             }
             Some(LiveOutcome::Local(outcome)) => Some(outcome),
             None => None,
@@ -1472,7 +1486,7 @@ impl TranscriptionManager {
             }
             match cloud_result {
                 Ok((text, engine)) => {
-                    return Ok(cloud_transcription(text, engine, &settings));
+                    return Ok(cloud_transcription(text, engine, false, &settings));
                 }
                 Err(error) => {
                     warn!(
@@ -2315,14 +2329,19 @@ fn cpp_translation_task(
 /// loaded / not streaming-capable) so the finalize handshake still completes
 /// and the caller falls back to batch transcription.
 /// A cloud service's text as the finished transcription.
-fn cloud_transcription(text: String, engine: String, settings: &AppSettings) -> Transcription {
+fn cloud_transcription(
+    text: String,
+    engine: String,
+    words_prompted: bool,
+    settings: &AppSettings,
+) -> Transcription {
     let evidence = if settings.selected_language == "auto" {
         OutputLanguageEvidence::Unknown
     } else {
         OutputLanguageEvidence::UserSelected(settings.selected_language.clone())
     };
     Transcription {
-        text: post_process_transcription_text(text, settings, false, &evidence, &[]),
+        text: post_process_transcription_text(text, settings, words_prompted, &evidence, &[]),
         language: (settings.selected_language != "auto"
             && !settings.selected_language.trim().is_empty())
         .then(|| LanguageDecision {
