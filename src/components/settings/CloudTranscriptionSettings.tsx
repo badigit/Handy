@@ -9,6 +9,8 @@ import {
   EyeOff,
   Activity,
   RefreshCw,
+  ArrowUp,
+  ArrowDown,
 } from "lucide-react";
 import { SettingContainer } from "../ui/SettingContainer";
 import { SettingsGroup } from "../ui/SettingsGroup";
@@ -177,6 +179,35 @@ export const CloudTranscriptionSettings: React.FC<
     }
   };
 
+  const handleMoveProvider = (index: number, direction: -1 | 1) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= providers.length) return;
+    const reordered = [...providers];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(targetIndex, 0, moved);
+    updateSetting("cloud_transcribe_providers", reordered);
+  };
+
+  // Compute sequential fallback priority map (1-based) for display
+  const priorityMap = new Map<string, number>();
+  if (!isParallel) {
+    let nextPriority = 1;
+    const primary = providers.find((p) => p.id === selectedProviderId);
+    if (primary) {
+      priorityMap.set(primary.id, nextPriority++);
+    }
+    for (const p of providers) {
+      if (
+        p.id !== selectedProviderId &&
+        p.enabled &&
+        p.base_url.trim() &&
+        p.api_key.trim()
+      ) {
+        priorityMap.set(p.id, nextPriority++);
+      }
+    }
+  }
+
   const providerOptions = providers.map((p) => ({
     value: p.id,
     label: p.label || p.id,
@@ -251,9 +282,12 @@ export const CloudTranscriptionSettings: React.FC<
               </div>
             </div>
 
-            {providers.map((p) => {
+            {providers.map((p, index) => {
               const isActiveSingle = !isParallel && selectedProviderId === p.id;
+              const isFallbackActive =
+                !isParallel && !isActiveSingle && p.enabled;
               const isParticipant = isParallel ? p.enabled : isActiveSingle;
+              const priority = priorityMap.get(p.id);
               const status = testStatus[p.id];
 
               return (
@@ -262,11 +296,25 @@ export const CloudTranscriptionSettings: React.FC<
                   className={`rounded-lg border p-4 transition-colors ${
                     isParticipant
                       ? "border-emerald-500/40 bg-emerald-950/10"
-                      : "border-neutral-700/60 bg-neutral-800/30"
+                      : isFallbackActive
+                        ? "border-amber-500/30 bg-amber-950/5"
+                        : "border-neutral-700/60 bg-neutral-800/30"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-3 mb-3">
-                    <div className="flex items-center gap-2 flex-1">
+                    <div className="flex items-center gap-2 flex-1 flex-wrap">
+                      {!isParallel && priority !== undefined && (
+                        <span
+                          className={`text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded ${
+                            priority === 1
+                              ? "bg-emerald-500/20 text-emerald-300"
+                              : "bg-amber-500/20 text-amber-300"
+                          }`}
+                        >
+                          {"#"}
+                          {priority}
+                        </span>
+                      )}
                       <Input
                         type="text"
                         value={p.label}
@@ -294,28 +342,73 @@ export const CloudTranscriptionSettings: React.FC<
                           <span>{t("cloudTranscription.participate")}</span>
                         </label>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateSetting(
-                              "cloud_transcribe_selected_provider_id",
-                              p.id,
-                            )
-                          }
-                          className={`text-xs px-2.5 py-0.5 rounded-full font-medium transition-colors cursor-pointer ${
-                            isActiveSingle
-                              ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
-                              : "bg-neutral-800 text-neutral-400 border border-neutral-700 hover:text-neutral-200"
-                          }`}
-                        >
-                          {isActiveSingle
-                            ? t("cloudTranscription.selected")
-                            : t("cloudTranscription.select")}
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSetting(
+                                "cloud_transcribe_selected_provider_id",
+                                p.id,
+                              )
+                            }
+                            className={`text-xs px-2.5 py-0.5 rounded-full font-medium transition-colors cursor-pointer ${
+                              isActiveSingle
+                                ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
+                                : "bg-neutral-800 text-neutral-400 border border-neutral-700 hover:text-neutral-200"
+                            }`}
+                          >
+                            {isActiveSingle
+                              ? t("cloudTranscription.selected")
+                              : t("cloudTranscription.select")}
+                          </button>
+                          {!isActiveSingle && (
+                            <label className="flex items-center gap-1.5 text-xs text-neutral-300 cursor-pointer ml-2 select-none">
+                              <input
+                                type="checkbox"
+                                checked={p.enabled}
+                                onChange={(e) =>
+                                  updateProviderField(
+                                    p.id,
+                                    "enabled",
+                                    e.target.checked,
+                                  )
+                                }
+                                className="rounded border-neutral-600 text-amber-500 focus:ring-amber-500"
+                              />
+                              <span>
+                                {t("cloudTranscription.useAsFallback")}
+                              </span>
+                            </label>
+                          )}
+                        </>
                       )}
                     </div>
 
                     <div className="flex items-center gap-1">
+                      {!isParallel && providers.length > 1 && (
+                        <>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={index === 0}
+                            onClick={() => handleMoveProvider(index, -1)}
+                            title={t("cloudTranscription.moveUp")}
+                            className="px-1.5 py-1"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={index === providers.length - 1}
+                            onClick={() => handleMoveProvider(index, 1)}
+                            title={t("cloudTranscription.moveDown")}
+                            className="px-1.5 py-1"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </Button>
+                        </>
+                      )}
                       {p.id.startsWith("custom_") && (
                         <Button
                           variant="danger-ghost"

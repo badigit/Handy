@@ -1174,7 +1174,53 @@ impl TranscriptionManager {
         ))
     }
 
+    pub fn build_cloud_provider_chain(settings: &AppSettings) -> Vec<CloudTranscribeProvider> {
+        let primary = settings
+            .cloud_transcribe_providers
+            .iter()
+            .find(|p| p.id == settings.cloud_transcribe_selected_provider_id)
+            .cloned()
+            .unwrap_or_else(|| CloudTranscribeProvider {
+                id: "custom".to_string(),
+                label: "Custom Cloud".to_string(),
+                base_url: settings.cloud_transcribe_base_url.clone(),
+                api_key: settings.cloud_transcribe_api_key.clone(),
+                model: settings.cloud_transcribe_model.clone(),
+                enabled: true,
+            });
+
+        let mut chain = Vec::new();
+        let primary_id = primary.id.clone();
+        if !primary.base_url.trim().is_empty() && !primary.api_key.trim().is_empty() {
+            chain.push(primary.clone());
+        }
+
+        for provider in &settings.cloud_transcribe_providers {
+            if provider.id != primary_id
+                && provider.enabled
+                && !provider.base_url.trim().is_empty()
+                && !provider.api_key.trim().is_empty()
+            {
+                chain.push(provider.clone());
+            }
+        }
+
+        if chain.is_empty() && !primary.base_url.trim().is_empty() {
+            chain.push(primary);
+        }
+
+        chain
+    }
+
     pub fn transcribe_cloud(settings: &AppSettings, audio: &[f32]) -> Result<(String, String)> {
+        Self::transcribe_cloud_with_cancel(settings, audio, None)
+    }
+
+    fn transcribe_cloud_with_cancel(
+        settings: &AppSettings,
+        audio: &[f32],
+        cancel_epoch: Option<(&AtomicU64, u64)>,
+    ) -> Result<(String, String)> {
         let wav_bytes = Self::samples_to_wav_bytes(audio)?;
         let language = if settings.selected_language != "auto"
             && !settings.selected_language.trim().is_empty()
@@ -1294,26 +1340,79 @@ impl TranscriptionManager {
             return Err(anyhow::anyhow!("No enabled cloud providers are configured"));
         }
 
-        // Single provider mode
-        let provider = settings
-            .cloud_transcribe_providers
-            .iter()
-            .find(|p| p.id == settings.cloud_transcribe_selected_provider_id)
-            .cloned()
-            .unwrap_or_else(|| CloudTranscribeProvider {
-                id: "custom".to_string(),
-                label: "Custom Cloud".to_string(),
-                base_url: settings.cloud_transcribe_base_url.clone(),
-                api_key: settings.cloud_transcribe_api_key.clone(),
-                model: settings.cloud_transcribe_model.clone(),
-                enabled: true,
-            });
+        // Sequential priority mode: try selected primary provider, then enabled fallbacks in order
+        let chain = Self::build_cloud_provider_chain(settings);
+        if chain.is_empty() {
+            return Err(anyhow::anyhow!("No enabled cloud providers are configured"));
+        }
 
-        let st = Instant::now();
-        let text =
-            Self::transcribe_single_provider(&provider, language.as_deref(), &wav_bytes, 25, 3)?;
-        let engine = format!("{} ({:.2}s)", provider.label, st.elapsed().as_secs_f64());
-        Ok((text, engine))
+        let has_fallbacks = chain.len() > 1;
+        let (timeout_secs, max_retries) = if has_fallbacks { (15, 1) } else { (25, 3) };
+        let mut errors = Vec::new();
+
+        for (idx, provider) in chain.iter().enumerate() {
+            if let Some((epoch_ref, expected)) = cancel_epoch {
+                if epoch_ref.load(Ordering::Acquire) != expected {
+                    return Err(EngineError::Cancelled.into());
+                }
+            }
+
+            if idx > 0 {
+                info!(
+                    "Falling back to cloud provider #{} '{}' ({}/{})",
+                    idx + 1,
+                    provider.label,
+                    idx + 1,
+                    chain.len()
+                );
+            }
+
+            let st = Instant::now();
+            match Self::transcribe_single_provider(
+                provider,
+                language.as_deref(),
+                &wav_bytes,
+                timeout_secs,
+                max_retries,
+            ) {
+                Ok(text) if !text.trim().is_empty() => {
+                    let elapsed = st.elapsed().as_secs_f64();
+                    let engine = if idx == 0 {
+                        format!("{} ({:.2}s)", provider.label, elapsed)
+                    } else {
+                        format!("{} (fallback, {:.2}s)", provider.label, elapsed)
+                    };
+                    return Ok((text, engine));
+                }
+                Ok(_) => {
+                    warn!(
+                        "Cloud provider '{}' returned empty text in {:.2}s",
+                        provider.label,
+                        st.elapsed().as_secs_f64()
+                    );
+                    errors.push(format!("{}: empty response", provider.label));
+                }
+                Err(e) => {
+                    warn!(
+                        "Cloud provider '{}' failed in {:.2}s: {}",
+                        provider.label,
+                        st.elapsed().as_secs_f64(),
+                        e
+                    );
+                    errors.push(format!("{}: {}", provider.label, e));
+                }
+            }
+        }
+
+        if chain.len() == 1 {
+            Err(anyhow::anyhow!("{}", errors.join("; ")))
+        } else {
+            Err(anyhow::anyhow!(
+                "All {} cloud providers failed: {}",
+                chain.len(),
+                errors.join("; ")
+            ))
+        }
     }
 
     pub fn transcribe(&self, audio: Vec<f32>) -> Result<String> {
@@ -1359,7 +1458,11 @@ impl TranscriptionManager {
         let mut is_fallback = false;
         if settings.cloud_transcribe_enabled {
             let epoch = self.cloud_cancel_epoch.load(Ordering::Acquire);
-            let cloud_result = Self::transcribe_cloud(&settings, &audio);
+            let cloud_result = Self::transcribe_cloud_with_cancel(
+                &settings,
+                &audio,
+                Some((&self.cloud_cancel_epoch, epoch)),
+            );
             if epoch != self.cloud_cancel_epoch.load(Ordering::Acquire) {
                 return Err(EngineError::Cancelled.into());
             }
