@@ -1394,12 +1394,12 @@ impl TranscriptionManager {
                 }
                 Err(e) => {
                     warn!(
-                        "Cloud provider '{}' failed in {:.2}s: {}",
+                        "Cloud provider '{}' failed in {:.2}s: {:#}",
                         provider.label,
                         st.elapsed().as_secs_f64(),
                         e
                     );
-                    errors.push(format!("{}: {}", provider.label, e));
+                    errors.push(format!("{e:#}"));
                 }
             }
         }

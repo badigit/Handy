@@ -718,6 +718,10 @@
         "cancel": "Mégse",
         "selectToEdit": "Válassz ki fent egy promptot a részleteinek megtekintéséhez és szerkesztéséhez.",
         "createFirst": "Az első utófeldolgozási promptod létrehozásához kattints fent az „Új prompt létrehozása” gombra."
+      },
+      "always": {
+        "title": "Always run post-processing",
+        "description": "Automatically refine transcriptions with AI even on the default shortcut"
       }
     },
     "history": {
@@ -1037,5 +1041,33 @@
     "relaunchTitle": "Indítsd újra a Handy appot a beállítás befejezéséhez",
     "relaunchBody": "A billentyűparancsod az újraindítás után kap teljes hozzáférést.",
     "relaunch": "Újraindítás"
+  },
+  "cloudTranscription": {
+    "useAsFallback": "Use as fallback",
+    "moveUp": "Move higher in fallback priority",
+    "moveDown": "Move lower in fallback priority",
+    "title": "Cloud Transcription (OpenAI / Bitrix / Groq)",
+    "enabled": "Enable Cloud Transcription",
+    "parallel": "Parallel Race Mode (Hedged Requests)",
+    "active": "Primary Cloud Provider",
+    "configured": "Configured Cloud Providers",
+    "custom": "Custom",
+    "customName": "Custom Provider",
+    "participate": "Participate in Race",
+    "selected": "✓ Primary",
+    "select": "Set Primary",
+    "delete": "Delete provider",
+    "endpoint": "Endpoint Base URL",
+    "key": "API Key / Bearer Token",
+    "hide": "Hide",
+    "show": "Show",
+    "model": "Model Identifier",
+    "checking": "Checking...",
+    "test": "Test Provider",
+    "fallback": "Fallback order:",
+    "description1": "Transcribe via remote OpenAI-compatible speech-to-text API. Zero local GPU/VRAM needed.",
+    "description2": "Queries all enabled cloud providers simultaneously. The fastest successful response wins immediately! Eliminates waiting if one provider hangs or lags.",
+    "description3": "Tried first. If it fails or times out, Handy tries the remaining enabled cloud providers in the order below.",
+    "fallbackDescription": "Primary cloud provider → enabled backup cloud providers (in list order, 15s timeout each) → selected local model. Download the local model beforehand if you want offline fallback."
   }
 }

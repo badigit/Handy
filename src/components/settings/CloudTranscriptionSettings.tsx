@@ -188,12 +188,12 @@ export const CloudTranscriptionSettings: React.FC<
     updateSetting("cloud_transcribe_providers", reordered);
   };
 
-  // Compute sequential fallback priority map (1-based) for display
+  // Compute sequential fallback priority map (1-based) for display, matching build_cloud_provider_chain
   const priorityMap = new Map<string, number>();
   if (!isParallel) {
     let nextPriority = 1;
     const primary = providers.find((p) => p.id === selectedProviderId);
-    if (primary) {
+    if (primary && primary.base_url.trim() && primary.api_key.trim()) {
       priorityMap.set(primary.id, nextPriority++);
     }
     for (const p of providers) {
@@ -205,6 +205,9 @@ export const CloudTranscriptionSettings: React.FC<
       ) {
         priorityMap.set(p.id, nextPriority++);
       }
+    }
+    if (priorityMap.size === 0 && primary && primary.base_url.trim()) {
+      priorityMap.set(primary.id, 1);
     }
   }
 
@@ -285,7 +288,11 @@ export const CloudTranscriptionSettings: React.FC<
             {providers.map((p, index) => {
               const isActiveSingle = !isParallel && selectedProviderId === p.id;
               const isFallbackActive =
-                !isParallel && !isActiveSingle && p.enabled;
+                !isParallel &&
+                !isActiveSingle &&
+                p.enabled &&
+                Boolean(p.base_url.trim()) &&
+                Boolean(p.api_key.trim());
               const isParticipant = isParallel ? p.enabled : isActiveSingle;
               const priority = priorityMap.get(p.id);
               const status = testStatus[p.id];

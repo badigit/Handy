@@ -22,7 +22,10 @@
     "description1": "Transcribe via remote OpenAI-compatible speech-to-text API. Zero local GPU/VRAM needed.",
     "description2": "Queries all enabled cloud providers simultaneously. The fastest successful response wins immediately! Eliminates waiting if one provider hangs or lags.",
     "description3": "Select which cloud provider handles transcription in single-provider mode.",
-    "fallbackDescription": "If cloud requests fail, Handy uses the selected local model. Download it beforehand."
+    "fallbackDescription": "If cloud requests fail, Handy uses the selected local model. Download it beforehand.",
+    "useAsFallback": "Use as fallback",
+    "moveUp": "Move higher in fallback priority",
+    "moveDown": "Move lower in fallback priority"
   },
   "tray": {
     "settings": "設定…",
